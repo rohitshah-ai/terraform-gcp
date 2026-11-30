@@ -97,10 +97,12 @@ jobs:
         uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: >-
-            projects/988805055079/locations/global/workloadIdentityPools/githubaction-wif/providers/github-actions
+            # projects/988805055079/locations/global/workloadIdentityPools/githubaction-wif/providers/github-actions
+             projects/1052969998919/locations/global/workloadIdentityPools/github-actions/providers/github-actions
 
           service_account: >-
-            github-actions-sa@ai-powered-invoice-507413.iam.gserviceaccount.com
+            # github-actions-sa@ai-powered-invoice-507413.iam.gserviceaccount.com
+            github-wif-sa@ai-powered-invoice-processing.iam.gserviceaccount.com
 
       # ====================================================
       # SETUP GCLOUD
