@@ -43,9 +43,9 @@ jobs:
       id-token: write
 
     env:
-      TF_VAR_database_password: ${{ secrets.DATABASE_PASSWORD }}
       PROJECT_ID: ai-powered-invoice-processing
       REGION: us-central1
+      TF_VAR_database_password: ${{ secrets.DATABASE_PASSWORD }}
 
     steps:
 
@@ -90,18 +90,14 @@ jobs:
       # GCP WORKLOAD IDENTITY AUTHENTICATION
       # ====================================================
       - name: Authenticate to GCP
+        id: auth
         uses: google-github-actions/auth@v3
         with:
-          workload_identity_provider: 'projects/1052969998919/locations/global/workloadIdentityPools/github-actions/providers/github-actions'
-          service_account: 'github-wif-sa@ai-powered-invoice-processing.iam.gserviceaccount.com'
-          project_id: 'ai-powered-invoice-processing'
+          workload_identity_provider: projects/1052969998919/locations/global/workloadIdentityPools/github-actions/providers/github-actions
+          service_account: github-wif-sa@ai-powered-invoice-processing.iam.gserviceaccount.com
+          project_id: ai-powered-invoice-processing
           create_credentials_file: true
           export_environment_variables: true
-          universe: 'googleapis.com'
-          cleanup_credentials: true
-          access_token_lifetime: '3600s'
-          access_token_scopes: 'https://www.googleapis.com/auth/cloud-platform'
-          id_token_include_email: false
 
       # ====================================================
       # SETUP GCLOUD
@@ -121,9 +117,9 @@ jobs:
 
           echo "Checking GCP authentication..."
 
-          gcloud config set project "$PROJECT_ID"
-
           gcloud auth list
+
+          gcloud config get-value project
 
           gcloud projects describe "$PROJECT_ID"
 
@@ -145,7 +141,7 @@ jobs:
           fi
 
           git config --global \
-            url."https://${MODULE_GITHUB_TOKEN}@github.com/".insteadOf \
+            url."https://x-access-token:${MODULE_GITHUB_TOKEN}@github.com/".insteadOf \
             "https://github.com/"
 
       # ====================================================
@@ -188,9 +184,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "======================================"
           echo "Starting Terraform Apply"
-          echo "======================================"
 
           terraform plan -out=tfplan
 
@@ -283,14 +277,12 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "======================================"
-          echo "Terraform Destroy"
-          echo "======================================"
+          echo "Starting Terraform Destroy"
 
           # WARNING:
           # These commands remove resources from Terraform state.
-          # Only use them if the resources are intentionally
-          # managed outside Terraform and should not be destroyed.
+          # They do not delete the actual Cloud SQL resources.
+          # Use only if intentional.
 
           terraform state rm \
             'module.cloud_sql.google_sql_user.user' || true
