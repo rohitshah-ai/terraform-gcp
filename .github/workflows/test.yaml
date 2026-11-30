@@ -1,10 +1,16 @@
 
 name: automate-Terraform
 
+# ==========================================================
+# WORKFLOW PERMISSIONS
+# ==========================================================
 permissions:
   contents: read
   id-token: write
 
+# ==========================================================
+# TRIGGER
+# ==========================================================
 on:
   workflow_dispatch:
     inputs:
@@ -17,10 +23,16 @@ on:
           - destroy
         default: apply
 
+# ==========================================================
+# AVOID SIMULTANEOUS TERRAFORM OPERATIONS
+# ==========================================================
 concurrency:
   group: terraform-dev
   cancel-in-progress: false
 
+# ==========================================================
+# JOB
+# ==========================================================
 jobs:
   terraform:
     name: Terraform
@@ -37,11 +49,15 @@ jobs:
 
     steps:
 
+      # ====================================================
       # CHECKOUT
+      # ====================================================
       - name: Checkout
         uses: actions/checkout@v4
 
-      # DETERMINE ACTION
+      # ====================================================
+      # DETERMINE TERRAFORM ACTION
+      # ====================================================
       - name: Determine Terraform Action
         id: action
         env:
@@ -62,37 +78,48 @@ jobs:
               ;;
           esac
 
+      # ====================================================
       # SETUP TERRAFORM
+      # ====================================================
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.9.8
 
-      # GCP AUTHENTICATION
+      # ====================================================
+      # GCP WORKLOAD IDENTITY AUTHENTICATION
+      # ====================================================
       - name: Authenticate to GCP
         uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: 'projects/1052969998919/locations/global/workloadIdentityPools/github-actions/providers/github-actions'
           service_account: 'github-wif-sa@ai-powered-invoice-processing.iam.gserviceaccount.com'
-          project_id: 'ai-powered-invoice-507413'
+          project_id: 'ai-powered-invoice-processing'
           create_credentials_file: true
           export_environment_variables: true
-          universe: googleapis.com
+          universe: 'googleapis.com'
           cleanup_credentials: true
-          access_token_lifetime: 3600s
-          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+          access_token_lifetime: '3600s'
+          access_token_scopes: 'https://www.googleapis.com/auth/cloud-platform'
           id_token_include_email: false
 
+      # ====================================================
       # SETUP GCLOUD
+      # ====================================================
       - name: Setup gcloud
         uses: google-github-actions/setup-gcloud@v3
         with:
-          project_id: ${{ env.PROJECT_ID }}
+          project_id: ai-powered-invoice-processing
 
+      # ====================================================
       # VERIFY GCP AUTHENTICATION
+      # ====================================================
       - name: Verify GCP Authentication
+        shell: bash
         run: |
           set -euo pipefail
+
+          echo "Checking GCP authentication..."
 
           gcloud config set project "$PROJECT_ID"
 
@@ -100,7 +127,11 @@ jobs:
 
           gcloud projects describe "$PROJECT_ID"
 
+          echo "GCP authentication successful."
+
+      # ====================================================
       # PRIVATE TERRAFORM MODULE AUTHENTICATION
+      # ====================================================
       - name: Configure Git Authentication
         env:
           MODULE_GITHUB_TOKEN: ${{ secrets.MODULE_GITHUB_TOKEN }}
@@ -108,26 +139,48 @@ jobs:
         run: |
           set -euo pipefail
 
+          if [ -z "$MODULE_GITHUB_TOKEN" ]; then
+            echo "ERROR: MODULE_GITHUB_TOKEN is missing."
+            exit 1
+          fi
+
           git config --global \
             url."https://${MODULE_GITHUB_TOKEN}@github.com/".insteadOf \
             "https://github.com/"
 
+      # ====================================================
       # TERRAFORM FORMAT
+      # ====================================================
       - name: Terraform Format
         working-directory: ./environments/dev
-        run: terraform fmt -check -recursive
+        shell: bash
+        run: |
+          set -euo pipefail
+          terraform fmt -check -recursive
 
+      # ====================================================
       # TERRAFORM INIT
+      # ====================================================
       - name: Terraform Init
         working-directory: ./environments/dev
-        run: terraform init -upgrade
+        shell: bash
+        run: |
+          set -euo pipefail
+          terraform init -upgrade
 
+      # ====================================================
       # TERRAFORM VALIDATE
+      # ====================================================
       - name: Terraform Validate
         working-directory: ./environments/dev
-        run: terraform validate
+        shell: bash
+        run: |
+          set -euo pipefail
+          terraform validate
 
+      # ====================================================
       # TERRAFORM APPLY
+      # ====================================================
       - name: Terraform Apply
         if: steps.action.outputs.action == 'apply'
         working-directory: ./environments/dev
@@ -135,7 +188,9 @@ jobs:
         run: |
           set -euo pipefail
 
+          echo "======================================"
           echo "Starting Terraform Apply"
+          echo "======================================"
 
           terraform plan -out=tfplan
 
@@ -143,7 +198,10 @@ jobs:
 
           echo "Terraform Apply Completed"
 
-      # START CLOUD RUN DEPLOYMENT AFTER APPLY
+      # ====================================================
+      # TRIGGER INVOICE PROCESSING CLOUD RUN DEPLOYMENT
+      # ONLY AFTER SUCCESSFUL TERRAFORM APPLY
+      # ====================================================
       - name: Start Cloud Run Deployment
         if: steps.action.outputs.action == 'apply'
         env:
@@ -152,15 +210,22 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "Starting Invoice Processing Cloud Run deployment"
+          if [ -z "$GH_TOKEN" ]; then
+            echo "ERROR: INVOICE_PROCESSING_GH_TOKEN is missing."
+            exit 1
+          fi
+
+          echo "Starting Invoice Processing deployment..."
 
           gh workflow run deploy.yml \
             --repo Himanshu-Private/invoice-processing \
             --ref main
 
-          echo "Cloud Run deployment workflow triggered"
+          echo "Cloud Run deployment workflow triggered."
 
+      # ====================================================
       # DELETE CLOUD RUN SERVICES DURING DESTROY
+      # ====================================================
       - name: Delete Cloud Run Services
         if: steps.action.outputs.action == 'destroy'
         shell: bash
@@ -176,6 +241,8 @@ jobs:
               --project="$PROJECT_ID" \
               >/dev/null 2>&1; then
 
+              echo "Deleting $SERVICE..."
+
               gcloud run services delete "$SERVICE" \
                 --region="$REGION" \
                 --project="$PROJECT_ID" \
@@ -189,9 +256,11 @@ jobs:
 
           done
 
-          echo "Cloud Run cleanup completed"
+          echo "Cloud Run cleanup completed."
 
+      # ====================================================
       # WAIT FOR CLOUD RUN NETWORKING RELEASE
+      # ====================================================
       - name: Wait for Cloud Run Networking Release
         if: steps.action.outputs.action == 'destroy'
         shell: bash
@@ -199,10 +268,14 @@ jobs:
           set -euo pipefail
 
           echo "Waiting for Cloud Run networking cleanup..."
-          sleep 30
-          echo "Wait completed"
 
+          sleep 30
+
+          echo "Networking cleanup wait completed."
+
+      # ====================================================
       # TERRAFORM DESTROY
+      # ====================================================
       - name: Terraform Destroy
         if: steps.action.outputs.action == 'destroy'
         working-directory: ./environments/dev
@@ -210,10 +283,15 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "Starting Terraform Destroy"
+          echo "======================================"
+          echo "Terraform Destroy"
+          echo "======================================"
 
-          # Remove these from state only if they are intentionally
-          # being managed outside Terraform.
+          # WARNING:
+          # These commands remove resources from Terraform state.
+          # Only use them if the resources are intentionally
+          # managed outside Terraform and should not be destroyed.
+
           terraform state rm \
             'module.cloud_sql.google_sql_user.user' || true
 
@@ -224,4 +302,4 @@ jobs:
 
           terraform apply -auto-approve destroy.tfplan
 
-          echo "Terraform Destroy Completed"
+          echo "Terraform Destroy Completed."
