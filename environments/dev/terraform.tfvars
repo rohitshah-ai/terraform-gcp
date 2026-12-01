@@ -1,5 +1,5 @@
 environment = "dev"
-project_id  = "ai-powered-invoice-507413"
+project_id  = "ntt-training-sandbox"
 
 region          = "us-central1"
 cloudsql_region = "us-central1"
