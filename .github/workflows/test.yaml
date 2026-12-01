@@ -43,7 +43,7 @@ jobs:
       id-token: write
 
     env:
-      PROJECT_ID: ai-powered-invoice-processing
+      PROJECT_ID: ntt-training-sandbox
       REGION: us-central1
       TF_VAR_database_password: ${{ secrets.DATABASE_PASSWORD }}
 
@@ -93,9 +93,10 @@ jobs:
         id: auth
         uses: google-github-actions/auth@v3
         with:
-          workload_identity_provider: projects/1052969998919/locations/global/workloadIdentityPools/github-actions/providers/github-actions
-          service_account: github-wif-sa@ai-powered-invoice-processing.iam.gserviceaccount.com
-          project_id: ai-powered-invoice-processing
+          workload_identity_provider: projects/864702094120/locations/global/workloadIdentityPools/github-actions/providers/github-actions
+        
+          service_account: github-wif-sa@ntt-training-sandbox.iam.gserviceaccount.com
+          project_id: ntt-training-sandbox
           create_credentials_file: true
           export_environment_variables: true
 
@@ -105,7 +106,7 @@ jobs:
       - name: Setup gcloud
         uses: google-github-actions/setup-gcloud@v3
         with:
-          project_id: ai-powered-invoice-processing
+          project_id: ntt-training-sandbox
 
       # ====================================================
       # VERIFY GCP AUTHENTICATION
