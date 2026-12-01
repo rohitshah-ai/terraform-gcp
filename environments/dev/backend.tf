@@ -1,6 +1,6 @@
 terraform {
   backend "gcs" {
-    bucket = "invoice-processing-terraform-state"
+    bucket = "ntt-invoice-processing-terraform-state"
     prefix = "terraform/dev"
   }
 }
