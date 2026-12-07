@@ -1,0 +1,217 @@
+
+name: Build and Deploy Invoice Processor
+
+on:
+  workflow_call:
+    secrets:
+      DATABASE_PASSWORD:
+        required: true
+
+  workflow_dispatch:
+
+concurrency:
+  group: invoice-processor-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: dev
+
+    permissions:
+      contents: read
+      id-token: write
+
+    env:
+      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      REGION: us-central1
+      SERVICE: invoice-processor
+      AR_REPOSITORY: invoice-repo
+      IMAGE: invoice-processor
+
+      WORKLOAD_IDENTITY_PROVIDER: ${{ vars.WORKLOAD_IDENTITY_PROVIDER }}
+      SERVICE_ACCOUNT: ${{ vars.SERVICE_ACCOUNT }}
+
+      RUNTIME_SERVICE_ACCOUNT: invoice-processor@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com
+
+      INVOICE_BUCKET: ${{ vars.INVOICE_BUCKET }}
+      VERTEX_AI_LOCATION: ${{ vars.VERTEX_AI_LOCATION }}
+
+      MODEL_PROVIDER: vertex-gemini
+      MODEL_NAME: gemini-2.5-flash
+
+      CLOUD_SQL_REGION: ${{ vars.CLOUD_SQL_REGION }}
+      CLOUD_SQL_INSTANCE_NAME: ${{ vars.CLOUD_SQL_INSTANCE_NAME }}
+      DATABASE_NAME: ${{ vars.DATABASE_NAME }}
+      DATABASE_USER: ${{ vars.DATABASE_USER }}
+      DATABASE_PASSWORD: ${{ secrets.DATABASE_PASSWORD }}
+
+      CORS_ALLOW_ORIGINS: https://invoice-ui-988805055079.us-central1.run.app
+
+      EVENTARC_TRIGGER: invoice-processor-finalized
+
+    steps:
+
+      # 1. Checkout
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 2. Validate configuration
+      - name: Validate deployment configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          missing=()
+
+          for name in \
+            GCP_PROJECT_ID \
+            WORKLOAD_IDENTITY_PROVIDER \
+            SERVICE_ACCOUNT \
+            INVOICE_BUCKET \
+            VERTEX_AI_LOCATION \
+            CLOUD_SQL_REGION \
+            CLOUD_SQL_INSTANCE_NAME \
+            DATABASE_NAME \
+            DATABASE_USER \
+            DATABASE_PASSWORD
+          do
+            if [ -z "${!name:-}" ]; then
+              missing+=("${name}")
+            fi
+          done
+
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing GitHub dev environment values: ${missing[*]}"
+            exit 1
+          fi
+
+          echo "Deployment configuration validation successful."
+
+      # 3. Authenticate to Google Cloud using WIF
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ env.WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ env.SERVICE_ACCOUNT }}
+
+      # 4. Setup gcloud
+      - name: Setup gcloud
+        uses: google-github-actions/setup-gcloud@v3
+        with:
+          project_id: ${{ env.GCP_PROJECT_ID }}
+
+      # 5. Verify Google Cloud identity
+      - name: Verify GCP authentication
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          gcloud config set project "${GCP_PROJECT_ID}"
+
+          echo "Authenticated Google Cloud account:"
+          gcloud auth list --filter=status:ACTIVE
+
+          echo "Project:"
+          gcloud config get-value project
+
+      # 6. Setup Python
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      # 7. Install database dependencies
+      - name: Install database tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python -m pip install --upgrade pip
+
+          python -m pip install \
+            -r applications/shared/database/requirements.txt
+
+          python -m pip install \
+            -r applications/invoice-processor/requirements-dev.txt
+
+          python -m pip install "pydantic>=2.7.0"
+
+      # 8. Configure Docker
+      - name: Configure Docker
+        run: |
+          gcloud auth configure-docker \
+            "${REGION}-docker.pkg.dev" \
+            --quiet
+
+      # 9. Build Docker image
+      - name: Build Docker image
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          IMAGE_TAG="${REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPOSITORY}/${IMAGE}:${GITHUB_SHA}"
+
+          echo "Building image: ${IMAGE_TAG}"
+
+          docker build \
+            -t "${IMAGE_TAG}" \
+            -f applications/invoice-processor/Dockerfile \
+            applications
+
+      # 10. Push Docker image
+      - name: Push Docker image
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          IMAGE_TAG="${REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPOSITORY}/${IMAGE}:${GITHUB_SHA}"
+
+          docker push "${IMAGE_TAG}"
+
+      # 11. Deploy to Cloud Run
+      - name: Deploy Invoice Processor
+        id: deploy
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: ${{ env.SERVICE }}
+          region: ${{ env.REGION }}
+          project_id: ${{ env.GCP_PROJECT_ID }}
+
+          image: ${{ env.REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.AR_REPOSITORY }}/${{ env.IMAGE }}:${{ github.sha }}
+
+          env_vars: |
+            GCP_PROJECT_ID=${{ env.GCP_PROJECT_ID }}
+            INVOICE_BUCKET=${{ env.INVOICE_BUCKET }}
+            VERTEX_AI_LOCATION=${{ env.VERTEX_AI_LOCATION }}
+            MODEL_PROVIDER=${{ env.MODEL_PROVIDER }}
+            MODEL_NAME=${{ env.MODEL_NAME }}
+            CLOUD_SQL_REGION=${{ env.CLOUD_SQL_REGION }}
+            CLOUD_SQL_INSTANCE_NAME=${{ env.CLOUD_SQL_INSTANCE_NAME }}
+            DATABASE_NAME=${{ env.DATABASE_NAME }}
+            DATABASE_USER=${{ env.DATABASE_USER }}
+            DATABASE_PASSWORD=${{ env.DATABASE_PASSWORD }}
+            CORS_ALLOW_ORIGINS=${{ env.CORS_ALLOW_ORIGINS }}
+
+          env_vars_update_strategy: overwrite
+
+          flags: >
+            --allow-unauthenticated
+            --ingress=all
+            --clear-secrets
+            --service-account=${{ env.RUNTIME_SERVICE_ACCOUNT }}
+            --network=aip-invoice-vpc-dev
+            --subnet=aip-invoice-subnet-dev
+            --vpc-egress=private-ranges-only
+            --startup-probe=httpGet.path=/health,httpGet.port=8080,initialDelaySeconds=60,timeoutSeconds=20,periodSeconds=20,failureThreshold=120
+
+      # 12. Deployment summary
+      - name: Deployment summary
+        shell: bash
+        run: |
+          echo "Invoice Processor deployment completed." >> "$GITHUB_STEP_SUMMARY"
+          echo "Project: ${GCP_PROJECT_ID}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Region: ${REGION}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Service: ${SERVICE}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Image tag: ${GITHUB_SHA}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Service URL: ${{ steps.deploy.outputs.url }}" >> "$GITHUB_STEP_SUMMARY"
