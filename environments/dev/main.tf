@@ -2,7 +2,7 @@ module "app_service_account" {
   source = "git::https://github.com/rohitshah-ai/terraform-gcp-module.git//iam"
 
   project_id         = var.project_id
-  service_account_id = "app-dev"
+  service_account_id = "invoice-repo"
   display_name       = "Application Dev Service Account"
 
   roles = [
