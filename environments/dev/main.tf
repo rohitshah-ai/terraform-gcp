@@ -2,7 +2,7 @@ module "app_service_account" {
   source = "git::https://github.com/rohitshah-ai/terraform-gcp-module.git//iam"
 
   project_id         = var.project_id
-  service_account_id = "invoice-repo"
+  service_account_id = "app-dev"
   display_name       = "Application Dev Service Account"
 
   roles = [
@@ -30,7 +30,7 @@ module "artifact_registry" {
 
   project_id    = var.project_id
   location      = var.region
-  repository_id = "app-dev"
+  repository_id = "invoice-repo"
   description   = "Dev Docker repository"
 }
 
