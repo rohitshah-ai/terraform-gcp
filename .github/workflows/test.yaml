@@ -50,7 +50,7 @@ jobs:
     steps:
 
       # ====================================================
-      # CHECKOUT
+      # CHECKOUT TERRAFORM REPOSITORY
       # ====================================================
       - name: Checkout
         uses: actions/checkout@v4
@@ -94,7 +94,6 @@ jobs:
         uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: projects/864702094120/locations/global/workloadIdentityPools/github-actions/providers/github-actions
-        
           service_account: github-wif-sa@ntt-training-sandbox.iam.gserviceaccount.com
           project_id: ntt-training-sandbox
           create_credentials_file: true
@@ -119,7 +118,6 @@ jobs:
           echo "Checking GCP authentication..."
 
           gcloud auth list
-
           gcloud config get-value project
 
           gcloud projects describe "$PROJECT_ID"
@@ -136,7 +134,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [ -z "$MODULE_GITHUB_TOKEN" ]; then
+          if [ -z "${MODULE_GITHUB_TOKEN:-}" ]; then
             echo "ERROR: MODULE_GITHUB_TOKEN is missing."
             exit 1
           fi
@@ -153,6 +151,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           terraform fmt -check -recursive
 
       # ====================================================
@@ -163,7 +162,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          terraform init -upgrade
+
+          terraform init -input=false
 
       # ====================================================
       # TERRAFORM VALIDATE
@@ -173,6 +173,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           terraform validate
 
       # ====================================================
@@ -187,14 +188,19 @@ jobs:
 
           echo "Starting Terraform Apply"
 
-          terraform plan -out=tfplan
+          terraform plan \
+            -input=false \
+            -out=tfplan
 
-          terraform apply -auto-approve tfplan
+          terraform apply \
+            -input=false \
+            -auto-approve \
+            tfplan
 
           echo "Terraform Apply Completed"
 
       # ====================================================
-      # TRIGGER INVOICE PROCESSING CLOUD RUN DEPLOYMENT
+      # TRIGGER INVOICE PROCESSING DEPLOYMENT
       # ONLY AFTER SUCCESSFUL TERRAFORM APPLY
       # ====================================================
       - name: Start Cloud Run Deployment
@@ -205,68 +211,27 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [ -z "$GH_TOKEN" ]; then
+          if [ -z "${GH_TOKEN:-}" ]; then
             echo "ERROR: INVOICE_PROCESSING_GH_TOKEN is missing."
             exit 1
           fi
 
+          REPOSITORY="Himanshu-Private/invoice-processing"
+          WORKFLOW="deploy.yml"
+          BRANCH="main"
+
+          echo "Checking application deployment workflow..."
+
+          gh workflow view "$WORKFLOW" \
+            --repo "$REPOSITORY"
+
           echo "Starting Invoice Processing deployment..."
 
-          gh workflow run deploy.yml \
-            --repo Himanshu-Private/invoice-processing \
-            --ref main
+          gh workflow run "$WORKFLOW" \
+            --repo "$REPOSITORY" \
+            --ref "$BRANCH"
 
-          echo "Cloud Run deployment workflow triggered."
-
-      # ====================================================
-      # DELETE CLOUD RUN SERVICES DURING DESTROY
-      # ====================================================
-      - name: Delete Cloud Run Services
-        if: steps.action.outputs.action == 'destroy'
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          for SERVICE in invoice-ui invoice-processor expense-service; do
-
-            echo "Checking Cloud Run service: $SERVICE"
-
-            if gcloud run services describe "$SERVICE" \
-              --region="$REGION" \
-              --project="$PROJECT_ID" \
-              >/dev/null 2>&1; then
-
-              echo "Deleting $SERVICE..."
-
-              gcloud run services delete "$SERVICE" \
-                --region="$REGION" \
-                --project="$PROJECT_ID" \
-                --quiet
-
-              echo "Deleted: $SERVICE"
-
-            else
-              echo "Service does not exist: $SERVICE"
-            fi
-
-          done
-
-          echo "Cloud Run cleanup completed."
-
-      # ====================================================
-      # WAIT FOR CLOUD RUN NETWORKING RELEASE
-      # ====================================================
-      - name: Wait for Cloud Run Networking Release
-        if: steps.action.outputs.action == 'destroy'
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "Waiting for Cloud Run networking cleanup..."
-
-          sleep 30
-
-          echo "Networking cleanup wait completed."
+          echo "Invoice Processing deployment workflow triggered successfully."
 
       # ====================================================
       # TERRAFORM DESTROY
@@ -280,19 +245,18 @@ jobs:
 
           echo "Starting Terraform Destroy"
 
-          # WARNING:
-          # These commands remove resources from Terraform state.
-          # They do not delete the actual Cloud SQL resources.
-          # Use only if intentional.
+          terraform plan \
+            -destroy \
+            -input=false \
+            -out=destroy.tfplan
 
-          terraform state rm \
-            'module.cloud_sql.google_sql_user.user' || true
+          echo "Reviewing Terraform destroy plan..."
 
-          terraform state rm \
-            'module.cloud_sql.google_sql_database.this' || true
+          terraform show destroy.tfplan
 
-          terraform plan -destroy -out=destroy.tfplan
-
-          terraform apply -auto-approve destroy.tfplan
+          terraform apply \
+            -input=false \
+            -auto-approve \
+            destroy.tfplan
 
           echo "Terraform Destroy Completed."
