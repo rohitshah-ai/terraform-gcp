@@ -234,6 +234,54 @@ jobs:
           echo "Invoice Processing deployment workflow triggered successfully."
 
       # ====================================================
+      - name: Delete Cloud Run Services
+        if: steps.action.outputs.action == 'destroy'
+
+        shell: bash
+
+        run: |
+          set -euo pipefail
+
+          PROJECT_ID="ai-powered-invoice-507413"
+          REGION="us-central1"
+
+          echo "======================================"
+          echo "Deleting Cloud Run Services"
+          echo "======================================"
+
+          for SERVICE in invoice-ui invoice-processor expense-service; do
+
+            echo ""
+            echo "Checking Cloud Run service: $SERVICE"
+
+            if gcloud run services describe "$SERVICE" \
+              --region="$REGION" \
+              --project="$PROJECT_ID" \
+              >/dev/null 2>&1; then
+
+              echo "Deleting Cloud Run service: $SERVICE"
+
+              gcloud run services delete "$SERVICE" \
+                --region="$REGION" \
+                --project="$PROJECT_ID" \
+                --quiet
+
+              echo "Deleted: $SERVICE"
+
+            else
+
+              echo "Service does not exist: $SERVICE"
+
+            fi
+
+          done
+
+          echo ""
+          echo "======================================"
+          echo "Cloud Run cleanup completed"
+          echo "======================================"
+
+      # ====================================================
       # TERRAFORM DESTROY
       # ====================================================
       - name: Terraform Destroy
